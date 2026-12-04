@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#111111">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Door Orb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>Door Orb</title>
+<style>
+:root{color-scheme:dark;--bg:#111;--ink:#e8e8e8;--mut:#8a8a8a}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column;align-items:center;gap:18px;padding:calc(env(safe-area-inset-top,0px) + 24px) 16px calc(env(safe-area-inset-bottom,0px) + 24px)}
+.frame{background:#050505;padding:16px;border-radius:14px;border:1px solid #2a2a2a;width:100%;max-width:700px}
+canvas{display:block;width:100%;height:auto}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+button{background:#1d1d1d;color:var(--ink);border:1px solid #333;border-radius:8px;padding:10px 16px;font-size:16px;cursor:pointer;min-height:44px}
+button.on{border-color:#888}
+.info{color:var(--mut);font-size:16px;text-align:center;max-width:700px}
+.err{color:#ff7a7a}
+table{border-collapse:collapse;font-size:16px;color:var(--mut)}
+th{padding:12px 8px 2px;text-align:left;color:var(--ink);font-weight:600}
+td{padding:3px 8px;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="frame"><canvas id="panel" width="640" height="320"></canvas></div>
+<div class="row">
+  <button id="bTram" class="on">Trams</button>
+  <button id="bWeather">Weather</button>
+  <button id="bAuto">Auto-rotate: off</button>
+</div>
+<div class="info" id="status">Loading live data…</div>
+<table id="raw"></table>
+<div class="info">Live data: transport.opendata.ch (Haldenbach down, Winkelriedstrasse up) and Open-Meteo (Zurich weather). Times are minute-precise; seconds are counted locally between refreshes every 30 s.</div>
+<script>
+{
+const F={'0':["111","101","101","101","111"],'1':["010","110","010","010","111"],'2':["111","001","111","100","111"],'3':["111","001","111","001","111"],'4':["101","101","111","001","001"],'5':["111","100","111","001","111"],'6':["111","100","111","101","111"],'7':["111","001","010","010","010"],'8':["111","101","111","101","111"],'9':["111","101","111","001","111"],
+A:["010","101","111","101","101"],B:["110","101","110","101","110"],C:["011","100","100","100","011"],D:["110","101","101","101","110"],E:["111","100","110","100","111"],F:["111","100","110","100","100"],G:["011","100","101","101","011"],H:["101","101","111","101","101"],I:["111","010","010","010","111"],J:["001","001","001","101","010"],K:["101","101","110","101","101"],L:["100","100","100","100","111"],M:["101","111","111","101","101"],N:["110","101","101","101","101"],O:["010","101","101","101","010"],P:["110","101","110","100","100"],Q:["010","101","101","110","011"],R:["110","101","110","101","101"],S:["011","100","010","001","110"],T:["111","010","010","010","010"],U:["101","101","101","101","111"],V:["101","101","101","101","010"],W:["101","101","111","111","101"],X:["101","101","010","101","101"],Y:["101","101","010","010","010"],Z:["111","001","010","100","111"],
+' ':["000","000","000","000","000"],':':["0","1","0","1","0"],'°':["111","101","111","000","000"],'-':["000","000","111","000","000"],'?':["111","001","010","000","010"]};
+const W=64,H=32,S=10,cv=document.getElementById('panel'),cx=cv.getContext('2d');
+let buf;const clr=()=>{buf=Array.from({length:H},()=>Array(W).fill(null));};
+const px=(x,y,c)=>{if(x>=0&&x<W&&y>=0&&y<H)buf[y][x]=c;};
+const rect=(x,y,w,h,c)=>{for(let j=0;j<h;j++)for(let i=0;i<w;i++)px(x+i,y+j,c);};
+const tw=t=>{let w=0;for(const ch of t)w+=(F[ch]||F['?'])[0].length+1;return w-1;};
+const txt=(t,x,y,c)=>{for(const ch of t){const g=F[ch]||F['?'];g.forEach((r,j)=>[...r].forEach((b,i)=>{if(b==='1')px(x+i,y+j,c);}));x+=g[0].length+1;}};
+const AD=["00100","00100","10101","01110","00100"],AU=[...AD].reverse();
+const arrow=(a,x,y,c)=>a.forEach((r,j)=>[...r].forEach((b,i)=>{if(b==='1')px(x+i,y+j,c);}));
+
+const COL={'9':'#5A50E0','10':'#CE1F75'};
+const DOWN=/bahnhofplatz|bahnhofstrasse|heuried|triemli|enge|albisg|central|hb/i;
+const UP=/hirzenbach|flughafen|fracht|oerlikon|milchbuck|irchel|schwamending/i;
+const SHORT=s=>{s=s.toLowerCase();if(s.includes('heuried'))return'HEU';if(s.includes('triemli'))return'TRI';if(s.includes('enge'))return'ENG';if(s.includes('albis'))return'ALB';if(s.includes('bahnhof')&&!s.includes('oerlikon'))return'HB';if(s.includes('hirzen'))return'HIR';if(s.includes('flughafen')||s.includes('fracht'))return'FLU';if(s.includes('oerlikon'))return'OER';return s.replace(/[^a-z]/g,'').slice(0,3).toUpperCase();};
+const SLOTS=[{line:'9',dir:'d',st:'Haldenbach',walk:40},{line:'10',dir:'d',st:'Haldenbach',walk:40},{line:'9',dir:'u',st:'Winkelriedstrasse',walk:50},{line:'10',dir:'u',st:'Winkelriedstrasse',walk:50}];
+let deps={Haldenbach:[],Winkelriedstrasse:[]},weather=null,scene='tram',auto=false,lastOk=null,errMsg='';
+
+function depTime(e){const p=e.stop.prognosis&&e.stop.prognosis.departure;if(p)return new Date(p).getTime();let t=e.stop.departureTimestamp*1000;if(e.stop.delay)t+=e.stop.delay*60000;return t;}
+async function loadStation(name){const r=await fetch('https://transport.opendata.ch/v1/stationboard?station='+encodeURIComponent('Zürich, '+name)+'&limit=25');if(!r.ok)throw new Error(name+' HTTP '+r.status);const j=await r.json();return (j.stationboard||[]).filter(e=>e.category==='T'||/^(9|10)$/.test(e.number)).map(e=>({line:String(e.number),to:e.to,t:depTime(e),delay:e.stop.delay||0}));}
+async function loadWeather(){const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=47.38&longitude=8.55&current=temperature_2m,wind_speed_10m,precipitation&hourly=precipitation_probability,precipitation&forecast_hours=12&timezone=Europe%2FZurich');if(!r.ok)throw new Error('weather HTTP '+r.status);return r.json();}
+async function refresh(){try{const [a,b]=await Promise.all([loadStation('Haldenbach'),loadStation('Winkelriedstrasse')]);deps.Haldenbach=a;deps.Winkelriedstrasse=b;lastOk=new Date();errMsg='';}catch(e){errMsg='Tram data failed: '+e.message;}
+try{weather=await loadWeather();}catch(e){errMsg+=(errMsg?' · ':'')+'Weather failed: '+e.message;}renderTable();}
+
+function pick(slot,now){const list=deps[slot.st].filter(d=>d.line===slot.line&&(slot.dir==='d'?DOWN.test(d.to)&&!UP.test(d.to):UP.test(d.to))&&d.t-now>-15000).sort((x,y)=>x.t-y.t);return list[0]||null;}
+function status(sec,walk){const s=sec-(walk-40);if(s>=180)return'#22c55e';if(s>=120)return'#facc15';if(s>=60)return'#ef4444';return'#6b6b6b';}
+const fmt=sec=>{sec=Math.max(0,Math.floor(sec));const m=Math.floor(sec/60),s=sec%60;return m+':'+(s<10?'0':'')+s;};
+
+function drawTram(now,t){SLOTS.forEach((sl,i)=>{const y=i*8,d=pick(sl,now);rect(0,y,11,7,COL[sl.line]);const w=tw(sl.line);txt(sl.line,Math.floor((11-w)/2),y+1,'#fff');arrow(sl.dir==='d'?AD:AU,13,y+1,'#9a9a9a');if(!d){txt('--',W-tw('--'),y+1,'#555');return;}txt(SHORT(d.to),20,y+1,'#8a8a8a');const sec=(d.t-now)/1000,c0=status(sec,sl.walk),s=fmt(sec);const c=(c0==='#ef4444'&&Math.floor(t*2)%2)?'#5a1414':c0;txt(s,W-tw(s),y+1,c);});}
+
+const UMB=["00001110000","00111111100","01111111110","11111111111","00000100000","00000100000","00000100000","00010100000","00001000000"];
+const SUN=["00100100100","00010001000","10001110001","01011111010","00111111100","11111111111","00111111100","01011111010","10001110001","00010001000","00100100100"];
+function weatherMsg(){if(!weather)return null;const c=weather.current,h=weather.hourly;let rainAt=null;for(let i=0;i<h.time.length;i++){if((h.precipitation_probability[i]||0)>=50||(h.precipitation[i]||0)>=0.3){rainAt=h.time[i].slice(11,16);break;}}
+const temp=Math.round(c.temperature_2m),wind=c.wind_speed_10m,nowRain=(c.precipitation||0)>0;
+let l1,l2,icon;if(nowRain){l1='UMBRELLA';l2='RAINING NOW';icon='u';}else if(rainAt){l1='UMBRELLA';l2='RAIN '+rainAt;icon='u';}else if(temp<5){l1='JACKET';l2='COLD OUT';icon='s';}else{l1='ALL GOOD';l2='NO RAIN';icon='s';}
+const l3=temp+'°'+(wind>=30?' WINDY':'');return{l1,l2,l3,icon};}
+function drawWeather(t){const m=weatherMsg();if(!m){txt('NO WEATHER',2,13,'#777');return;}if(m.icon==='u'){UMB.forEach((r,j)=>[...r].forEach((b,i)=>{if(b==='1')px(3+i,7+j,'#3b9cff');}));[[2,2],[7,1],[12,3],[5,19],[11,20],[1,24],[9,26]].forEach(([x,y])=>px(x,(y+Math.floor(t*4))%32,'#2a6fb8'));}else{SUN.forEach((r,j)=>[...r].forEach((b,i)=>{if(b==='1')px(3+i,10+j,'#facc15');}));}
+txt(m.l1,18,4,'#fff');txt(m.l2,18,12,m.icon==='u'?'#6fb6ff':'#b0b0b0');txt(m.l3,18,20,'#b0b0b0');}
+
+function render(){const now=Date.now(),t=now/1000;clr();let sc=scene;if(auto)sc=(Math.floor(t/8)%2)?'weather':'tram';sc==='tram'?drawTram(now,t):drawWeather(t);
+cx.fillStyle='#050505';cx.fillRect(0,0,cv.width,cv.height);for(let y=0;y<H;y++)for(let x=0;x<W;x++){cx.fillStyle=buf[y][x]||'#1a1a1a';cx.beginPath();cx.arc(x*S+S/2,y*S+S/2,S*0.38,0,Math.PI*2);cx.fill();}
+const st=document.getElementById('status');st.className='info'+(errMsg?' err':'');st.textContent=errMsg||(lastOk?'Live · last update '+lastOk.toLocaleTimeString('de-CH'):'Loading live data…');requestAnimationFrame(render);}
+
+function renderTable(){const tb=document.getElementById('raw');const rows=[];for(const st of ['Haldenbach','Winkelriedstrasse']){const list=deps[st].filter(d=>/^(9|10)$/.test(d.line)).slice(0,6);if(!list.length)continue;const hr=document.createElement('tr'),th=document.createElement('th');th.colSpan=4;th.textContent=st;hr.appendChild(th);rows.push(hr);list.forEach(d=>{const tr=document.createElement('tr');[d.line,d.to.replace(/^Zürich,? /,''),new Date(d.t).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'}),d.delay?'+'+d.delay+' min':'on time'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});rows.push(tr);});}tb.replaceChildren(...rows);}
+
+const bT=document.getElementById('bTram'),bW=document.getElementById('bWeather'),bA=document.getElementById('bAuto');
+bT.onclick=()=>{scene='tram';bT.classList.add('on');bW.classList.remove('on');};
+bW.onclick=()=>{scene='weather';bW.classList.add('on');bT.classList.remove('on');};
+bA.onclick=()=>{auto=!auto;bA.textContent='Auto-rotate: '+(auto?'on':'off');bA.classList.toggle('on',auto);};
+refresh();setInterval(refresh,30000);requestAnimationFrame(render);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+}
+</script>
+</body>
+</html>
