@@ -89,6 +89,8 @@ weatherTall(t,1,y+sep);}
 
 // Work out the dot grid from the screen: upright = tall grid edge to edge, otherwise the 64x32 panel as large as it fits.
 function layout(){const r=cv.getBoundingClientRect(),vw=r.width,vh=r.height;if(!vw||!vh)return;const dpr=window.devicePixelRatio||1,cs=getComputedStyle(safe),s={t:parseFloat(cs.paddingTop)||0,r:parseFloat(cs.paddingRight)||0,b:parseFloat(cs.paddingBottom)||0,l:parseFloat(cs.paddingLeft)||0};
+// Home-screen app on an iPhone: the page runs under the clock and the Dynamic Island. iOS does not always report that area, so always keep it clear.
+if(navigator.standalone===true&&Math.max(screen.width,screen.height)/Math.min(screen.width,screen.height)>=2){if(vh>vw){s.t=Math.max(s.t,70);s.b=Math.max(s.b,34);}else{s.l=Math.max(s.l,70);s.r=Math.max(s.r,70);s.b=Math.max(s.b,21);}}
 cv.width=Math.round(vw*dpr);cv.height=Math.round(vh*dpr);
 if(vh/vw>=1.35){const p=vw/TALL,rows=Math.floor(vh/p),top=Math.ceil(s.t/p),bot=Math.ceil(s.b/p);W=TALL;H=rows;L={tall:true,p:p*dpr,x0:0,y0:(vh-rows*p)/2*dpr,top,usable:rows-top-bot};}
 else{const aw=vw-s.l-s.r,ah=vh-s.t-s.b,p=Math.min(aw/64,ah/32);W=64;H=32;L={tall:false,p:p*dpr,x0:(s.l+(aw-64*p)/2)*dpr,y0:(s.t+(ah-32*p)/2)*dpr};}
@@ -106,8 +108,16 @@ const msg=errMsg||(lastOk?'':'Loading live data…');if(st.textContent!==msg)st.
 // Sideways there is room for one picture only, so a tap switches between trams and weather.
 cv.addEventListener('click',()=>{if(L&&!L.tall){scene=scene==='tram'?'weather':'tram';dirty=true;}});
 new ResizeObserver(layout).observe(cv);window.addEventListener('orientationchange',()=>setTimeout(layout,200));
-layout();refresh();setInterval(refresh,30000);requestAnimationFrame(frame);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+// The safe area can arrive a moment after the page starts, without any resize. Look again twice a second and re-do the layout if it changed.
+let seen='';setInterval(()=>{const r=cv.getBoundingClientRect(),cs=getComputedStyle(safe),k=[r.width,r.height,cs.paddingTop,cs.paddingRight,cs.paddingBottom,cs.paddingLeft].join();if(k!==seen){seen=k;layout();}},500);
+
+// Pick up a new version of this page right away instead of waiting for the phone's cache (about 10 minutes).
+// When the page changes, raise the number here and in version.txt together.
+const V='4';
+async function checkVersion(){try{const v=(await(await fetch('version.txt?'+Date.now(),{cache:'no-store'})).text()).trim();if(/^\d+$/.test(v)&&v!==V&&new URLSearchParams(location.search).get('v')!==v)location.replace('./?v='+v);}catch(e){}}
+
+layout();refresh();checkVersion();setInterval(refresh,30000);requestAnimationFrame(frame);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh();checkVersion();}});
 }
 </script>
 </body>
