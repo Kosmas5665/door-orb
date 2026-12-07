@@ -45,17 +45,22 @@ const AD=["00100","00100","10101","01110","00100"],AU=[...AD].reverse();
 const COL={'9':'#5A50E0','10':'#CE1F75'};
 const DOWN=/bahnhofplatz|bahnhofstrasse|heuried|triemli|enge|albisg|central|hb/i;
 const UP=/hirzenbach|flughafen|fracht|oerlikon|milchbuck|irchel|schwamending/i;
-const SHORT=s=>{s=s.toLowerCase();if(s.includes('heuried'))return'HEU';if(s.includes('triemli'))return'TRI';if(s.includes('enge'))return'ENG';if(s.includes('albis'))return'ALB';if(s.includes('bahnhof')&&!s.includes('oerlikon'))return'HB';if(s.includes('hirzen'))return'HIR';if(s.includes('flughafen')||s.includes('fracht'))return'FLU';if(s.includes('oerlikon'))return'OER';return s.replace(/[^a-z]/g,'').slice(0,3).toUpperCase();};
+const SHORT=s=>{s=s.toLowerCase();if(s.includes('heuried'))return'HEU';if(s.includes('triemli'))return'TRI';if(s.includes('enge'))return'ENG';if(s.includes('albis'))return'ALB';if(s.includes('bahnhof')&&!s.includes('oerlikon'))return'HB';if(s.includes('hirzen'))return'HIR';if(s.includes('flughafen')||s.includes('fracht'))return'FLU';if(s.includes('oerlikon'))return'OER';return s.replace(/^z(ü|ue)rich,?\s*/,'').replace(/[^a-z]/g,'').slice(0,3).toUpperCase();};
 const SLOTS=[{line:'9',dir:'d',st:'Haldenbach',walk:40},{line:'10',dir:'d',st:'Haldenbach',walk:40},{line:'9',dir:'u',st:'Winkelriedstrasse',walk:50},{line:'10',dir:'u',st:'Winkelriedstrasse',walk:50}];
 let deps={Haldenbach:[],Winkelriedstrasse:[]},weather=null,scene='tram',lastOk=null,errMsg='';
 
 function depTime(e){const p=e.stop.prognosis&&e.stop.prognosis.departure;if(p)return new Date(p).getTime();let t=e.stop.departureTimestamp*1000;if(e.stop.delay)t+=e.stop.delay*60000;return t;}
-async function loadStation(name){const r=await fetch('https://transport.opendata.ch/v1/stationboard?station='+encodeURIComponent('Zürich, '+name)+'&limit=25');if(!r.ok)throw new Error(name+' HTTP '+r.status);const j=await r.json();return (j.stationboard||[]).filter(e=>e.category==='T'||/^(9|10)$/.test(e.number)).map(e=>({line:String(e.number),to:e.to,t:depTime(e),delay:e.stop.delay||0}));}
+// Ask only for the fields used here: the full answer is about 260 KB per stop, this one about 22 KB.
+const FIELDS=['number','category','to','stop/departureTimestamp','stop/delay','stop/prognosis/departure','passList/station/name'].map(f=>'&fields[]=stationboard/'+f).join('');
+// Direction comes from the stops a tram still has ahead of it, so an unusual destination (a depot run, a short run) is still sorted correctly.
+function dirOf(e){const after=(e.passList||[]).slice(1).map(p=>(p.station&&p.station.name)||'').join('|');if(/Winkelried|Rigiblick/.test(after))return'u';if(/Haldenbach|ETH\/Universit/.test(after))return'd';return null;}
+async function loadStation(name){const r=await fetch('https://transport.opendata.ch/v1/stationboard?station='+encodeURIComponent('Zürich, '+name)+'&limit=25'+FIELDS);if(!r.ok)throw new Error(name+' HTTP '+r.status);const j=await r.json();return (j.stationboard||[]).filter(e=>e.category==='T'||/^(9|10)$/.test(e.number)).map(e=>({line:String(e.number),to:e.to,t:depTime(e),delay:e.stop.delay||0,dir:dirOf(e)}));}
 async function loadWeather(){const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=47.38&longitude=8.55&current=temperature_2m,wind_speed_10m,precipitation&hourly=precipitation_probability,precipitation&forecast_hours=12&timezone=Europe%2FZurich');if(!r.ok)throw new Error('weather HTTP '+r.status);return r.json();}
 async function refresh(){try{const [a,b]=await Promise.all([loadStation('Haldenbach'),loadStation('Winkelriedstrasse')]);deps.Haldenbach=a;deps.Winkelriedstrasse=b;lastOk=new Date();errMsg='';}catch(e){errMsg='Tram data failed: '+e.message;}
 try{weather=await loadWeather();}catch(e){errMsg+=(errMsg?' · ':'')+'Weather failed: '+e.message;}dirty=true;}
 
-function pick(slot,now){const list=deps[slot.st].filter(d=>d.line===slot.line&&(slot.dir==='d'?DOWN.test(d.to)&&!UP.test(d.to):UP.test(d.to))&&d.t-now>-15000).sort((x,y)=>x.t-y.t);return list[0]||null;}
+// The destination-name lists (DOWN/UP) are only the fallback for a tram whose stops ahead are unknown.
+function pick(slot,now){const list=deps[slot.st].filter(d=>d.line===slot.line&&(d.dir?d.dir===slot.dir:(slot.dir==='d'?DOWN.test(d.to)&&!UP.test(d.to):UP.test(d.to)))&&d.t-now>-15000).sort((x,y)=>x.t-y.t);return list[0]||null;}
 function status(sec,walk){const s=sec-(walk-40);if(s>=180)return'#22c55e';if(s>=120)return'#facc15';if(s>=60)return'#ef4444';return'#6b6b6b';}
 const fmt=sec=>{sec=Math.max(0,Math.floor(sec));const m=Math.floor(sec/60),s=sec%60;return m+':'+(s<10?'0':'')+s;};
 
@@ -113,7 +118,7 @@ let seen='';setInterval(()=>{const r=cv.getBoundingClientRect(),cs=getComputedSt
 
 // Pick up a new version of this page right away instead of waiting for the phone's cache (about 10 minutes).
 // When the page changes, raise the number here and in version.txt together.
-const V='4';
+const V='5';
 async function checkVersion(){try{const v=(await(await fetch('version.txt?'+Date.now(),{cache:'no-store'})).text()).trim();if(/^\d+$/.test(v)&&v!==V&&new URLSearchParams(location.search).get('v')!==v)location.replace('./?v='+v);}catch(e){}}
 
 layout();refresh();checkVersion();setInterval(refresh,30000);requestAnimationFrame(frame);
